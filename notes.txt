@@ -1,0 +1,110 @@
+LABORATORY WORK 11 — DOCKERIZING, CI/CD AND DEPLOYMENT
+========================================================
+
+Repository: https://github.com/oojoseph67/basics-backend-lab11-docker-cicd
+Initial code commit: 499288d
+(Final commit adds screenshots, these notes and removes the obsolete
+`version: '3.8'` attribute from docker-compose.yml.)
+
+WHAT WAS BUILT
+--------------
+Final integrated task-manager backend:
+- Ktor 2.3.7 + kotlinx.serialization + JWT auth (JWT + BCrypt from Lab 10)
+- PostgreSQL 16 persistence through Exposed 0.50.1 + HikariCP (Lab 7)
+- `TaskServiceTest` unit tests (7 MockK tests, all passing)
+- Multi-stage `Dockerfile`:
+    stage 1: gradle:8.5-jdk17 runs `gradle build --no-daemon`
+    stage 2: eclipse-temurin:17-jre-jammy runs the built fat JAR as app.jar
+- `docker-compose.yml` with two services:
+    app  — built image, port 8080:8080, env DATABASE_URL=jdbc:postgresql://db:5432/taskmanager,
+           DATABASE_USER=postgres, DATABASE_PASSWORD=secret, JWT_SECRET=...,
+           depends_on db (condition: service_healthy)
+    db   — postgres:16, backend-backed volume, healthcheck pg_isready, host port 5433:5432
+- `.github/workflows/ci.yml` (GitHub Actions, on push/PR to main):
+    * services: postgres:16 with pg_isready healthcheck
+    * actions/checkout@v4, actions/setup-java@v4 (temurin 17)
+    * gradle/actions/setup-gradle@v4
+    * ./gradlew test (with DATABASE_* env)
+    * ./gradlew build -x test
+    * docker build -t task-manager:${{ github.sha }} .
+    * uploads build/reports/tests/ artifact (if: always)
+
+HOW TO RUN LOCALLY
+------------------
+    docker compose up --build -d
+    docker compose ps
+    curl -X POST http://localhost:8080/api/auth/login \
+      -H "Content-Type: application/json" \
+      -d '{"username":"alice","password":"alice123"}'
+    TOKEN=$(...login... | jq -r .token)
+    curl -X POST http://localhost:8080/api/tasks \
+      -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+      -d '{"title":"CI Pipeline Task","description":"Docker + JWT + PostgreSQL","priority":4}'
+    docker compose down
+
+VERIFIED LOCALLY (screenshots)
+-----------------------------
+- `docker compose build` completed successfully; `docker compose up -d` started
+  lab-11-docker-cicd-db-1 (postgres:16, healthy, host 5433) and
+  lab-11-docker-cicd-app-1 (image lab-11-docker-cicd-app, host 8080).
+- POST /api/auth/login as alice -> 200 with role USER and JWT.
+- POST /api/tasks with Bearer token -> HTTP 201, task id 2 stored in the
+  compose PostgreSQL database; GET /api/tasks returned both id 1 and id 2.
+- CI/CD: GitHub Actions run 51634741201 on main — status completed/success;
+  job "test" success in 3m18s; artifact "test-results" uploaded.
+  URL: https://github.com/oojoseph67/basics-backend-lab11-docker-cicd/actions/runs/51634741201
+
+SCREENSHOTS (IntelliJ window only)
+----------------------------------
+- screenshots/01-docker-compose.png  — docker-compose.yml open; terminal shows
+  `docker compose ps` with app and db containers Up (healthy db, ports mapped).
+- screenshots/02-dockerized-api.png  — login as alice with JWT; POST /api/tasks
+  with Bearer token returns HTTP 201; GET /api/tasks lists stored tasks.
+- screenshots/03-ci-cd.png           — .github/workflows/ci.yml open; terminal
+  shows `gh run list` and `gh run view` output: CI/CD Pipeline success, test job
+  success (3m18s).
+
+DELIVERABLES CHECKLIST
+----------------------
+[x] Dockerfile (multi-stage build -> runnable JAR on JRE 17)
+[x] docker-compose.yml with app + PostgreSQL 16, healthcheck, volumes
+[x] Local Docker Compose build and run verified (app + DB healthy, API works)
+[x] GitHub Actions CI/CD workflow building, testing and docker-building
+[x] CI run green on GitHub (run 51634741201)
+[x] Screenshots of compose status, API and CI run (IntelliJ window only)
+[x] README.md and notes.txt
+[x] Public GitHub repository pushed
+[ ] Railway deployment — PENDING (see below)
+
+RAILWAY DEPLOYMENT — STATUS: PENDING (NOT DONE YET)
+---------------------------------------------------
+This part of the lab is intentionally deferred. Railway requires logging into
+the account owner's Railway account / linking it to GitHub, which needs the
+student's credentials; it has NOT been performed at the time of this commit.
+
+To finish after the account is available:
+  1. railway login
+  2. railway init   (or link the GitHub repo via the Railway dashboard)
+  3. add a PostgreSQL service / plugin and set DATABASE_URL, DATABASE_USER,
+     DATABASE_PASSWORD, JWT_SECRET for the app service
+  4. deploy: railway up  (or push to main if GitHub auto-deploy is enabled)
+  5. verify: curl https://<railway-domain>/api/auth/login ... and POST /api/tasks
+  6. record the public URL here, in README.md, and add a screenshot of the
+     Railway dashboard + live curl response.
+
+NOTE: GitHub Actions CI is green and the app is verified locally with Docker
+Compose, but the public Railway URL is still missing and must be added later.
+
+DEVIATIONS / NOTES
+------------------
+- Assignment asks to combine previous work (JWT auth, PostgreSQL repository,
+  Docker, CI/CD) into one deployable service; that is what this project does.
+- Workflow uses `gradle/actions/setup-gradle@v4` instead of the deprecated
+  `gradle/gradle-build-action@v3` mentioned in the handout; actions/checkout@v4,
+  setup-java@v4 and upload-artifact@v4 are used. GitHub prints non-fatal
+  Node 20 deprecation annotations for these actions.
+- `version: '3.8'` was removed from docker-compose.yml because Docker Compose
+  v5 warns that the attribute is obsolete and ignores it.
+- Added a fat-JAR `jar` task in build.gradle.kts (Main-Class:
+  com.example.ApplicationKt) so the Dockerfile has a single runnable JAR;
+  added logback.xml for concise logs.
